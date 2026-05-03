@@ -4,8 +4,8 @@
               class="hover-text" @click="toggleLoop"/>
     <IconPark :icon="GoStart" size="28" theme="filled" class="hover-text" @click="prev"/>
     <div class="play-btn-wrapper">
-      <IconPark v-if="isLoading" :icon="Load" size="45" theme="filled" class="loading-icon text-emerald-400"/>
-      <IconPark v-else :icon="isPause?PauseOne:Play" size="45" theme="filled" class="hover-text text-emerald-400"
+      <IconPark v-if="isLoading || isBuffering" :icon="Load" size="45" theme="filled" class="loading-icon text-emerald-400"/>
+      <IconPark v-else :icon="isPause?Play:PauseOne" size="45" theme="filled" class="hover-text text-emerald-400"
                 @click="togglePlay"/>
     </div>
     <IconPark :icon="GoEnd" size="28" class="hover-text" @click="next"/>
@@ -27,7 +27,7 @@ import PlayerVolumeSlider from "@/components/layout/footer/PlayerVolumeSlider.vu
 import {usePlayerStore} from "@/stores/player";
 
 
-const {toggleLoop, loopType, next, prev, togglePlay, isPause, isLoading} = toRefs(usePlayerStore())
+const {toggleLoop, loopType, next, prev, togglePlay, isPause, isLoading, isBuffering} = toRefs(usePlayerStore())
 
 </script>
 

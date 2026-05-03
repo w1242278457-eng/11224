@@ -27,8 +27,11 @@ export const usePlayerStore = defineStore({
         muted: false,//是否静音
         currentTime: 0,//当前播放时间
         duration: 0,//总播放时长
-        isLoading: false, //是否正在加载
+        isLoading: false, //是否正在加载新曲目
+        isBuffering: false, //播放中缓冲中
         currentPlayId: 0, //用于竞态控制，当前播放请求的ID
+        playCounter: 0, //自增计数器，生成唯一playId
+        isChangingTrack: false, //正在切歌中，防止进度条闪烁
     }),
     getters: {
         playListCount: state => {
@@ -67,7 +70,12 @@ export const usePlayerStore = defineStore({
             audio.onplay = () => {
                 this.isPlaying = true;
                 this.isPause = false;
+            };
+            
+            audio.onplaying = () => {
                 this.isLoading = false;
+                this.isBuffering = false;
+                this.isChangingTrack = false;
             };
             
             audio.onpause = () => {
@@ -76,11 +84,11 @@ export const usePlayerStore = defineStore({
             };
             
             audio.onwaiting = () => {
-                this.isLoading = true;
+                this.isBuffering = true;
             };
             
             audio.oncanplay = () => {
-                this.isLoading = false;
+                this.isBuffering = false;
             };
             
             audio.onended = () => {
@@ -113,9 +121,12 @@ export const usePlayerStore = defineStore({
             this.currentTime = 0;
             this.duration = 0;
             this.isLoading = false;
+            this.isBuffering = false;
             this.playList = [] as Song[];
             this.showPlayList = false;
             this.currentPlayId = 0;
+            this.playCounter = 0;
+            this.isChangingTrack = false;
             try {
                 this.audio.pause();
                 this.audio.src = '';
@@ -132,16 +143,21 @@ export const usePlayerStore = defineStore({
         async play(id: number) {
             if (id == this.id) return;
             
-            const playId = Date.now();
+            this.playCounter++;
+            const playId = this.playCounter;
             this.currentPlayId = playId;
+            
+            this.isChangingTrack = true;
             
             this.resetPlayState();
             
             this.id = id;
             this.isLoading = true;
+            this.isBuffering = false;
             
             try {
                 this.audio.pause();
+                this.audio.src = '';
             } catch (e) {
                 console.log(e)
             }
@@ -174,6 +190,7 @@ export const usePlayerStore = defineStore({
                         if (this.currentPlayId === playId) {
                             this.isLoading = false;
                             this.isPlaying = false;
+                            this.isChangingTrack = false;
                         }
                     });
                 } else {
@@ -184,6 +201,7 @@ export const usePlayerStore = defineStore({
                 if (this.currentPlayId === playId) {
                     this.isLoading = false;
                     this.isPlaying = false;
+                    this.isChangingTrack = false;
                 }
             }
         },
@@ -290,6 +308,10 @@ export const usePlayerStore = defineStore({
         //定时器
         interval() {
             this.ended = this.audio.ended;
+            
+            if (this.isChangingTrack) {
+                return;
+            }
             
             const audioDuration = this.audio.duration;
             if (isFinite(audioDuration) && audioDuration > 0) {
