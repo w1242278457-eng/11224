@@ -27,6 +27,11 @@ export const usePlayerStore = defineStore({
         muted: false,//是否静音
         currentTime: 0,//当前播放时间
         duration: 0,//总播放时长
+        isLoading: false, //是否正在加载新曲目
+        isBuffering: false, //播放中缓冲中
+        currentPlayId: 0, //用于竞态控制，当前播放请求的ID
+        playCounter: 0, //自增计数器，生成唯一playId
+        isChangingTrack: false, //正在切歌中，防止进度条闪烁
     }),
     getters: {
         playListCount: state => {
@@ -57,6 +62,39 @@ export const usePlayerStore = defineStore({
     actions: {
         init() {
             this.audio.volume = this.volume / 100;
+            this.bindAudioEvents();
+        },
+        bindAudioEvents() {
+            const audio = this.audio;
+            
+            audio.onplay = () => {
+                this.isPlaying = true;
+                this.isPause = false;
+            };
+            
+            audio.onplaying = () => {
+                this.isLoading = false;
+                this.isBuffering = false;
+                this.isChangingTrack = false;
+            };
+            
+            audio.onpause = () => {
+                this.isPlaying = false;
+                this.isPause = true;
+            };
+            
+            audio.onwaiting = () => {
+                this.isBuffering = true;
+            };
+            
+            audio.oncanplay = () => {
+                this.isBuffering = false;
+            };
+            
+            audio.onended = () => {
+                this.isPlaying = false;
+                this.ended = true;
+            };
         },
         //播放列表里面添加音乐
         pushPlayList(replace: boolean, ...list: Song[]) {
@@ -81,27 +119,91 @@ export const usePlayerStore = defineStore({
             this.ended = false;
             this.muted = false;
             this.currentTime = 0;
+            this.duration = 0;
+            this.isLoading = false;
+            this.isBuffering = false;
             this.playList = [] as Song[];
             this.showPlayList = false;
-            this.audio.load();
-            setTimeout(() => {
-                this.duration = 0;
-            }, 500)
+            this.currentPlayId = 0;
+            this.playCounter = 0;
+            this.isChangingTrack = false;
+            try {
+                this.audio.pause();
+                this.audio.src = '';
+            } catch (e) {
+                console.log(e)
+            }
+        },
+        resetPlayState() {
+            this.currentTime = 0;
+            this.duration = 0;
+            this.ended = false;
+            this.isLoading = false;
         },
         async play(id: number) {
             if (id == this.id) return;
-            this.isPlaying = false
+            
+            this.playCounter++;
+            const playId = this.playCounter;
+            this.currentPlayId = playId;
+            
+            this.isChangingTrack = true;
+            
+            this.resetPlayState();
+            
+            this.id = id;
+            this.isLoading = true;
+            this.isBuffering = false;
+            
+            try {
+                this.audio.pause();
+                this.audio.src = '';
+            } catch (e) {
+                console.log(e)
+            }
+            
             const data = await useSongUrl(id)
-            this.audio.src = data.url;
-            this.audio.play().then(res => {
-                this.isPlaying = true
-                this.songUrl = data
-                this.url = data.url
-                this.id = id;
-                this.songDetail()
-            }).catch(res => {
-                console.log(res)
-            })
+            
+            if (this.currentPlayId !== playId) {
+                return;
+            }
+            
+            if (!data || !data.url) {
+                this.isLoading = false;
+                console.log('获取播放地址失败');
+                return;
+            }
+            
+            try {
+                this.audio.src = data.url;
+                this.songUrl = data;
+                this.url = data.url;
+                
+                const playPromise = this.audio.play();
+                if (playPromise !== undefined) {
+                    playPromise.then(() => {
+                        if (this.currentPlayId === playId) {
+                            this.songDetail();
+                        }
+                    }).catch(err => {
+                        console.log('播放失败:', err);
+                        if (this.currentPlayId === playId) {
+                            this.isLoading = false;
+                            this.isPlaying = false;
+                            this.isChangingTrack = false;
+                        }
+                    });
+                } else {
+                    this.songDetail();
+                }
+            } catch (err) {
+                console.log('播放异常:', err);
+                if (this.currentPlayId === playId) {
+                    this.isLoading = false;
+                    this.isPlaying = false;
+                    this.isChangingTrack = false;
+                }
+            }
         },
         //播放结束
         playEnd() {
@@ -149,28 +251,24 @@ export const usePlayerStore = defineStore({
         },
         //播放、暂停
         togglePlay() {
-            if (!this.song.id) return;
-            this.isPlaying = !this.isPlaying
-            if (!this.isPlaying) {
-                this.audio.pause();
-                this.isPause = true
+            if (!this.id) return;
+            if (this.audio.paused) {
+                this.audio.play().catch(err => {
+                    console.log('播放失败:', err);
+                });
             } else {
-                this.audio.play();
-                this.isPause = false
+                this.audio.pause();
             }
         },
         setPlay() {
-            if (!this.song.id) return;
-            this.isPlaying = true
-            this.audio.play();
-            this.isPause = false
-
+            if (!this.id) return;
+            this.audio.play().catch(err => {
+                console.log('播放失败:', err);
+            });
         },
         setPause() {
-            if (!this.song.id) return;
-            this.isPlaying = false
+            if (!this.id) return;
             this.audio.pause();
-            this.isPause = true
         },
         //切换循环类型
         toggleLoop() {
@@ -195,9 +293,13 @@ export const usePlayerStore = defineStore({
         },
         //修改播放时间
         onSliderChange(val: number) {
-            this.currentTime = val
             this.sliderInput = false;
-            this.audio.currentTime = val
+            try {
+                this.audio.currentTime = val;
+            } catch (e) {
+                console.log(e);
+            }
+            this.currentTime = val;
         },
         //播放时间拖动中
         onSliderInput(val: number) {
@@ -205,10 +307,22 @@ export const usePlayerStore = defineStore({
         },
         //定时器
         interval() {
-            if (this.isPlaying && !this.sliderInput) {
-                this.currentTime = parseInt(this.audio.currentTime.toString());
-                this.duration = parseInt(this.audio.duration.toString());
-                this.ended = this.audio.ended
+            this.ended = this.audio.ended;
+            
+            if (this.isChangingTrack) {
+                return;
+            }
+            
+            const audioDuration = this.audio.duration;
+            if (isFinite(audioDuration) && audioDuration > 0) {
+                this.duration = Math.floor(audioDuration);
+            }
+            
+            if (!this.sliderInput) {
+                const audioCurrentTime = this.audio.currentTime;
+                if (isFinite(audioCurrentTime)) {
+                    this.currentTime = Math.floor(audioCurrentTime);
+                }
             }
         }
     }
